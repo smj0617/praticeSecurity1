@@ -771,3 +771,78 @@ POST /api/v1/posts?username=a
 
 - **오류 응답 형식이 통일되지 않습니다.** 없는 username은 `RsData` 형식의 404인데, 틀린 비밀번호는 처리기가 없는 `IllegalArgumentException`이라 **500 + 스택 트레이스**가 나갑니다. 둘 다 "인증 실패"인데 응답 모양이 다릅니다.
 - 요청할 때마다 username/password를 보내야 하고, 클라이언트가 이 둘을 어딘가에 저장해 둬야 합니다(이후 apiKey로 개선).
+
+## 11강: 오류 응답 형식 통일
+
+010에서 인증 실패가 두 가지 모양으로 나갔습니다. 없는 회원은 `RsData` 형식의 404, 틀린 비밀번호는 스택 트레이스가 담긴 500입니다. 11강은 세 커밋으로 이것을 통일합니다.
+
+1. **011**: `resultCode`와 `msg`를 담는 예외 `ServiceException`을 만들고, 인증 실패 시 이 예외를 던진다
+2. **012**: `GlobalExceptionHandler`가 `ServiceException`을 받아 `RsData` 형식으로 응답한다
+3. **013**: HTTP 상태 코드를 `resultCode`에 맞춘다
+
+### 커밋 011: `resultCode`와 `msg`를 담는 `ServiceException` 도입 (11강)
+
+**변경 파일**
+
+| 파일 | 무엇이 바뀌었나 |
+|---|---|
+| `src/main/java/com/back/global/exception/ServiceException.java` | **새 파일**. `resultCode`, `msg`를 가진 예외 |
+| `src/main/java/com/back/domain/post/post/controller/ApiV1PostController.java` | 없는 회원(`401-1`), 틀린 비밀번호(`401-2`)일 때 `ServiceException`을 던짐 |
+
+#### 코드 상세 설명
+
+> 줄 번호는 011 커밋 시점의 각 파일 기준입니다.
+
+**① `ServiceException.java`**
+
+```java
+ 5  public class ServiceException extends RuntimeException {
+ 6      private final String resultCode;
+ 7      private final String msg;
+ 8
+ 9      public ServiceException(String resultCode, String msg) {
+10          super(resultCode + " : " + msg);
+11          this.resultCode = resultCode;
+12          this.msg = msg;
+13      }
+14
+15      public RsData<Void> getRsData() {
+16          return new RsData<>(resultCode, msg, null);
+17      }
+18  }
+```
+
+- **[5]** `RuntimeException`을 상속합니다. 그래서 메서드에 `throws`를 적지 않아도 어디서든 던질 수 있습니다(unchecked 예외).
+- **[6~7]** 기존 예외(`IllegalArgumentException` 등)는 메시지 하나만 담습니다. 이 예외는 응답에 필요한 **`resultCode`(예: `401-2`)와 `msg`를 따로** 담습니다(12강의 요점).
+- **[10]** 부모의 메시지는 `"401-2 : 비밀번호가 일치하지 않습니다."`처럼 둘을 이어 붙입니다. 로그나 스택 트레이스에서 읽기 좋게 하려는 것입니다.
+- **[15~17]** 이 예외를 응답용 `RsData`로 바꿔 줍니다. 다음 커밋(012)의 처리기가 이 메서드를 씁니다.
+  - `RsData`는 `resultCode` 앞 숫자(`401`)를 `statusCode`로 따로 들고 있습니다(`RsData` 15~16번 줄). 013에서 이 값을 HTTP 상태 코드로 씁니다.
+
+**② `ApiV1PostController.java`**
+
+```java
+87          Member actor = memberService.findByUsername(username).orElseThrow(() -> new ServiceException("401-1", "존재하지 않는 회원입니다."));
+88          if (!actor.getPassword().equals(password)) throw new ServiceException("401-2", "비밀번호가 일치하지 않습니다.");
+```
+
+- **[87]** `.get()` 대신 `.orElseThrow(...)`: 회원이 없을 때 던질 예외를 **직접 정합니다**. 010에서는 `.get()`이 `NoSuchElementException`을 던져서 "해당 데이터가 존재하지 않습니다"(404)가 나갔습니다. 하지만 이 상황은 "데이터 없음"이 아니라 **인증 실패**이므로 `401-1`로 바꿉니다.
+- **[88]** `IllegalArgumentException` → `ServiceException("401-2", …)`.
+- **401**은 HTTP에서 "인증 실패(누구인지 확인 못 함)"를 뜻하는 코드입니다. 뒤의 `-1`, `-2`로 실패 이유를 구분합니다.
+
+**결과 화면**: Swagger UI에서 `POST /api/v1/posts` 실행. 변경 전은 010의 캡처입니다.
+
+| 요청 | 전 (010) | 후 (011) |
+|---|---|---|
+| `username=user1&password=9999` | 500, `IllegalArgumentException: 비밀번호가 일치하지 않습니다.` | 500, `ServiceException: 401-2 : 비밀번호가 일치하지 않습니다.` |
+| `username=nobody&password=1234` | 404, `RsData` 형식 | **500**, `ServiceException: 401-1 : 존재하지 않는 회원입니다.` |
+
+- 아직 `ServiceException` 처리기가 없어서 **둘 다 500**입니다. 없는 회원은 404에서 500으로 잠시 나빠졌습니다. 예외를 먼저 바꾸고(011) 처리기를 다음에 붙이는(012) 중간 단계라서 그렇습니다.
+- 그래도 예외 메시지에 `401-1`, `401-2`가 들어가서 **두 실패가 같은 형식**이 되었습니다.
+
+후 (틀린 비밀번호):
+
+![011 틀린 비밀번호](docs/images/011-wrong-password.png)
+
+후 (없는 회원):
+
+![011 없는 회원](docs/images/011-no-user.png)
