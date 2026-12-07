@@ -846,3 +846,45 @@ POST /api/v1/posts?username=a
 후 (없는 회원):
 
 ![011 없는 회원](docs/images/011-no-user.png)
+
+### 커밋 012: `GlobalExceptionHandler`에서 `ServiceException` 처리 (11강)
+
+**변경 파일**: `src/main/java/com/back/global/globalExceptionHandler/GlobalExceptionHandler.java`
+
+011에서 던지기 시작한 `ServiceException`을 받아서, 스택 트레이스 대신 **`RsData` 형식**으로 응답합니다.
+
+#### 코드 상세 설명
+
+> 줄 번호는 012 커밋 시점의 파일 기준입니다.
+
+```java
+91      @ExceptionHandler(ServiceException.class)
+92      public ResponseEntity<RsData<Void>> handle(ServiceException ex) {
+93          return new ResponseEntity<>(
+94                  ex.getRsData(),
+95                  BAD_REQUEST
+96          );
+97      }
+```
+
+- **[91]** 어느 컨트롤러에서든 `ServiceException`이 던져지면 이 메서드가 응답을 만듭니다(클래스의 `@ControllerAdvice`, 21번 줄).
+- **[94]** 응답 본문은 011에서 만든 `getRsData()`로 만듭니다. 예외가 이미 `resultCode`와 `msg`를 들고 있어서 **처리기는 꺼내서 넘기기만** 하면 됩니다. 메시지 하나만 가진 `IllegalArgumentException`이었다면 처리기가 `resultCode`를 따로 정해야 했습니다.
+- **[95]** HTTP 상태는 일단 **400으로 고정**합니다. 그래서 본문의 `resultCode`(`401-2`)와 HTTP 상태(400)가 어긋납니다. 다음 커밋(013)에서 `resultCode` 앞 숫자로 맞춥니다.
+
+**결과 화면**: Swagger UI에서 `POST /api/v1/posts` 실행. 변경 전은 011의 캡처입니다.
+
+| 요청 | 전 (011) | 후 (012) |
+|---|---|---|
+| `username=user1&password=9999` | 500, 스택 트레이스 | **400**, `{"resultCode": "401-2", "msg": "비밀번호가 일치하지 않습니다.", "data": null}` |
+| `username=nobody&password=1234` | 500, 스택 트레이스 | **400**, `{"resultCode": "401-1", "msg": "존재하지 않는 회원입니다.", "data": null}` |
+
+- 두 인증 실패가 **같은 `RsData` 모양**으로 나갑니다. 스택 트레이스도 더 이상 나가지 않습니다.
+- 남은 문제: `resultCode`는 401인데 HTTP 상태는 400입니다.
+
+후 (틀린 비밀번호):
+
+![012 틀린 비밀번호](docs/images/012-wrong-password.png)
+
+후 (없는 회원):
+
+![012 없는 회원](docs/images/012-no-user.png)
