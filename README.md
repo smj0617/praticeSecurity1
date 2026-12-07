@@ -425,3 +425,57 @@ alter table if exists post
 후:
 
 ![005 후](docs/images/005.png)
+
+### 커밋 006: 댓글 DTO(`PostCommentDto`)에 `authorId`, `authorName`, `postId` 추가 (6강)
+
+**변경 파일**: `src/main/java/com/back/domain/post/postComment/dto/PostCommentDto.java`
+
+005에서 글 DTO에 한 것과 같은 일을 댓글 DTO에 합니다. 댓글은 **어느 글의 댓글인지**(`postId`)도 함께 넣습니다.
+
+#### 코드 상세 설명
+
+> 줄 번호는 006 커밋 시점의 파일 기준입니다.
+
+```java
+ 7  public record PostCommentDto(
+ 8          int id,
+ 9          LocalDateTime createDate,
+10          LocalDateTime modifyDate,
+11          int authorId,
+12          String authorName,
+13          int postId,
+14          String content
+15  ) {
+16      public PostCommentDto(PostComment postComment) {
+17          this(
+18                  postComment.getId(),
+19                  postComment.getCreateDate(),
+20                  postComment.getModifyDate(),
+21                  postComment.getAuthor().getId(),
+22                  postComment.getAuthor().getName(),
+23                  postComment.getPost().getId(),
+24                  postComment.getContent()
+25          );
+26      }
+27  }
+```
+
+- **[11~12, 21~22]** 작성자 id와 이름. 005의 `PostDto`와 같은 방식이고, 이름은 005에서 만든 `Member.getName()`을 씁니다.
+- **[13, 23]** `postId`: 댓글이 달린 글의 id. 댓글 하나만 받은 클라이언트도 어느 글의 댓글인지 알 수 있습니다.
+  - `post`와 `author`는 둘 다 `LAZY`이지만 **[21, 23]** `getId()`는 프록시가 이미 id를 알고 있어서 추가 조회가 없습니다. 추가 조회가 나가는 것은 **[22]** `getName()`뿐입니다.
+
+**결과 화면**: Swagger UI에서 `GET /api/v1/posts/1/comments/3` 실행 (댓글 1-3, 작성자 user2)
+
+| 전 (005) | 후 (006) |
+|---|---|
+| `id`, `createDate`, `modifyDate`, `content` | `authorId: 4`, `authorName: "유저2"`, `postId: 1`이 추가됨 |
+
+- `authorId`가 4인 이유: user2는 다섯 회원 중 네 번째로 만들어졌습니다. 댓글 1-3의 작성자는 user2입니다(004의 `BaseInitData`).
+
+전:
+
+![006 전](docs/images/006-before.png)
+
+후:
+
+![006 후](docs/images/006.png)
