@@ -958,3 +958,71 @@ POST /api/v1/posts?username=a
 
 - 자바 기본 예외(`IllegalArgumentException` 등)는 **메시지 하나**만 담습니다.
 - `ServiceException`은 **`resultCode`까지** 담습니다. 예외를 던지는 쪽이 `401-2`처럼 결과 코드를 정하면, 처리기는 그 값으로 응답 본문(012)과 HTTP 상태(013)를 만듭니다.
+
+## 13강: 지금까지 정리 (커밋 없음)
+
+코드 변경이 없는 강의라서 커밋하지 않았습니다.
+
+- 서버(스프링부트)는 **기억력이 없습니다.** 요청마다 "이 요청을 누가 보냈는지"(인증 정보, 신분증)가 들어 있어야 합니다.
+- 지금은 그 신분증이 `username` + `password`입니다. 그래서 클라이언트(앱, 브라우저)가 둘을 저장해 두었다가 요청마다 보내야 합니다.
+- 문제: 요청마다 개인정보가 네트워크로 오가고, 앱이 비밀번호를 저장하고 있어야 합니다.
+- 해결 방향: `username`/`password` 대신 **API KEY**를 신분증으로 씁니다(14, 15강).
+
+## 14강: 회원에게 `apiKey` 추가
+
+### 커밋 014: `Member`에 `apiKey` 추가, `username`과 `apiKey`에 유니크 설정 (14강)
+
+**변경 파일**: `src/main/java/com/back/domain/member/member/entity/Member.java`
+
+회원마다 **추측할 수 없는 무작위 문자열**(`apiKey`)을 하나씩 발급합니다. 15강부터 `username`/`password` 대신 이 키 하나로 요청자를 확인합니다.
+
+#### 코드 상세 설명
+
+> 줄 번호는 014 커밋 시점의 파일 기준입니다.
+
+```java
+15      @Column(unique = true)
+16      private String username;
+17      private String password;
+18      private String nickname;
+19      @Column(unique = true)
+20      private String apiKey;
+21
+22      public Member(String username, String password, String nickname) {
+23          this.username = username;
+24          this.password = password;
+25          this.nickname = nickname;
+26          this.apiKey = UUID.randomUUID().toString();
+27      }
+```
+
+- **[15]** `@Column(unique = true)`: DB에 **유니크 제약**을 겁니다. 같은 `username`을 가진 회원이 두 명 저장되려 하면 DB가 거부합니다. 4강부터 남아 있던 "username 중복 체크 없음" 문제를 DB 수준에서 막습니다.
+  - 왜 필요한가: `findByUsername`은 한 명을 찾는다고 가정합니다. 같은 username이 둘이면 누구로 인증할지 정할 수 없습니다.
+- **[19~20]** 새 필드 `apiKey`. 컬럼 이름은 `api_key`가 됩니다(카멜 표기 → 스네이크 표기). 역시 유니크입니다. **키 하나가 회원 한 명**을 가리켜야 하기 때문입니다.
+- **[26]** 회원을 만들 때 `UUID.randomUUID()`로 키를 만듭니다.
+  - UUID는 `3c7df0f4-2789-4b52-89e0-42b513e026f7` 같은 36자 무작위 문자열입니다. 경우의 수가 매우 많아서 **겹치거나 추측될 가능성이 사실상 없습니다**.
+  - 생성자에서 만들기 때문에 `join`(003)을 고치지 않아도 모든 새 회원이 키를 받습니다.
+
+**앱이 뜰 때 바뀐 SQL** (테스트 로그)
+
+```sql
+create table member (
+    ...
+    api_key varchar(255),       -- 새 컬럼
+    ...
+)
+alter table if exists member
+   add constraint UK... unique (api_key)
+alter table if exists member
+   add constraint UK... unique (username)
+```
+
+- 테스트 로그에서 샘플 회원 5명의 `api_key`로 서로 다른 UUID가 저장된 것도 확인했습니다(예: `3c7df0f4-2789-4b52-89e0-42b513e026f7`).
+
+**주의: 예전 DB 파일이 있으면 지우고 실행**
+
+dev 환경 DB(`db_dev.mv.db`)는 앱을 꺼도 남습니다. 014 이전에 만든 DB 파일로 실행하면 `ddl-auto: update`가 `api_key` 컬럼만 추가하고, 기존 회원 5명의 `api_key`는 **비어 있는(null) 채로** 남습니다. `BaseInitData`는 회원이 이미 있으면 새로 만들지 않기 때문입니다(003의 34번 줄). 프로젝트 폴더의 `db_dev.mv.db`를 지우고 실행하면 회원이 새로 만들어지면서 키를 받습니다.
+
+**결과 화면**: API 응답은 그대로이므로 **커밋 변경점**을 캡처했습니다. 왼쪽 숫자는 013 줄 번호, 오른쪽 숫자는 014 줄 번호입니다.
+
+![014 변경점](docs/images/014-diff.png)
