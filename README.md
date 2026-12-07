@@ -546,3 +546,85 @@ alter table if exists post
 **결과 화면**: API는 그대로이고 테스트만 바뀌었으므로 **커밋 변경점**을 캡처했습니다. 왼쪽 숫자는 006 줄 번호, 오른쪽 숫자는 007 줄 번호입니다.
 
 ![007 변경점](docs/images/007-diff.png)
+
+## 8강: DTO에는 꼭 필요한 데이터만 (커밋 없음)
+
+코드 변경이 없는 강의라서 커밋하지 않았습니다. 005, 006에서 이미 이 원칙대로 했습니다.
+
+- **최소 공개 원칙**: 응답에는 클라이언트가 **꼭 필요한 값만** 담습니다.
+- 댓글 DTO에 `Member author`, `Post post`를 통째로 넣으면 작성자의 생성일·수정일, 글의 내용, 그 글의 작성자까지 줄줄이 응답에 나갑니다. `Member`에 있는 `password`도 나갈 수 있습니다.
+- 그래서 `authorId`, `authorName`, `postId`처럼 **값 하나씩만** 꺼내서 담았습니다.
+
+## 9강: 글 작성 시 `username`을 받아 작성자로 사용
+
+### 커밋 008: 글 작성 API가 `username` 파라미터를 받아서 작성자를 정함 (9강)
+
+**변경 파일**
+
+| 파일 | 무엇이 바뀌었나 |
+|---|---|
+| `src/main/java/com/back/domain/post/post/controller/ApiV1PostController.java` | `write`가 `username`을 받고, 그 회원을 작성자로 사용. 클래스에 `@Validated` |
+| `src/test/java/com/back/domain/post/post/controller/ApiV1PostControllerTest.java` | 글 작성 테스트 요청 주소에 `?username=user1` 추가 |
+
+004에서는 누가 요청하든 작성자를 `user1`로 고정했습니다. 이제는 요청자가 **"나는 누구다"**(`username`)를 함께 보내고, 서버는 그 회원을 작성자로 씁니다. `username`이 일종의 **신분증** 역할을 합니다. 댓글 작성은 아직 user1 고정입니다.
+
+#### 코드 상세 설명
+
+> 줄 번호는 008 커밋 시점의 각 파일 기준입니다.
+
+**① `ApiV1PostController.java`**
+
+```java
+21  @RestController
+22  @Validated
+23  @RequestMapping("/api/v1/posts")
+...
+81      public RsData<PostDto> write(
+82              @RequestBody @Valid PostWriteReqBody reqBody,
+83              @NotBlank @Size(min = 2, max = 30) String username
+84      ) {
+85          Member actor = memberService.findByUsername(username).get();
+86          Post post = postService.write(actor, reqBody.title, reqBody.content);
+```
+
+- **[83]** `String username`: 어노테이션 없이 단순 타입을 매개변수로 두면 스프링이 **요청 파라미터**(`?username=user2`)에서 값을 찾아 넣습니다. `@RequestParam`을 생략한 것과 같습니다.
+- **[83]** `@NotBlank @Size(min = 2, max = 30)`: 빈 값이나 너무 짧은 값은 받지 않습니다. 본문(`reqBody`)은 `@Valid`로 검사했지만, 이렇게 **매개변수 하나에 직접 붙인 검사**는 그것만으로는 동작하지 않습니다.
+- **[22]** `@Validated`: 클래스에 붙이면 스프링이 이 컨트롤러 메서드의 **매개변수 검사**를 켭니다. 그래서 [83]의 `@NotBlank`, `@Size`가 실제로 검사됩니다.
+- **[85]** 004의 `findByUsername("user1")`이 `findByUsername(username)`으로 바뀌었습니다. 요청에서 받은 회원이 작성자가 됩니다.
+
+**② 테스트**
+
+```java
+39                          post("/api/v1/posts?username=user1")
+```
+
+- **[39]** 글 작성 테스트(`t1`)가 `username`을 보내도록 주소를 바꿨습니다. 보내지 않으면 [83]의 검사에 걸려 실패합니다.
+- 제목·내용이 없는 작성 테스트(`t7`, `t8`, `t9`)는 `username` 없이도 그대로 통과합니다. 본문 검사(`@Valid`)가 먼저 실패해서 400을 돌려주기 때문입니다.
+
+**결과 화면**: Swagger UI에서 `POST /api/v1/posts` 실행 (본문 `{"title": "새 글", "content": "새 글 내용"}`)
+
+| 전 (007) | 후 (008) |
+|---|---|
+| 파라미터 없음. 작성자는 무조건 `유저1`(`authorId: 3`) | `username=user2`를 보내면 작성자가 `유저2`(`authorId: 4`) |
+
+전:
+
+![008 전](docs/images/008-before.png)
+
+후 (`username=user2`):
+
+![008 후](docs/images/008.png)
+
+**남은 문제 두 가지**
+
+1. **사칭이 가능합니다.** user2가 `username=user1`을 보내면 user1이 쓴 글이 됩니다. 이름만 대면 통과하는 신분증이기 때문입니다(10강에서 비밀번호를 추가).
+2. **검사에 실패하면 500 오류가 납니다.** Swagger UI는 빈 값과 짧은 값을 미리 막아서 요청을 보내지 않으므로, 직접 요청해서 확인했습니다.
+
+```
+POST /api/v1/posts?username=a
+→ 500 Internal Server Error
+{"status":500,"error":"Internal Server Error",
+ "trace":"jakarta.validation.ConstraintViolationException: write.username: 크기가 2에서 30 사이여야 합니다 ..."}
+```
+
+  클라이언트 잘못(입력 오류)인데 서버 오류(500)로 응답하고, 서버 내부의 스택 트레이스까지 나갑니다. 다음 커밋(009)에서 400으로 바꿉니다.
