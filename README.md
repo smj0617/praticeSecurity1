@@ -1026,3 +1026,103 @@ dev 환경 DB(`db_dev.mv.db`)는 앱을 꺼도 남습니다. 014 이전에 만�
 **결과 화면**: API 응답은 그대로이므로 **커밋 변경점**을 캡처했습니다. 왼쪽 숫자는 013 줄 번호, 오른쪽 숫자는 014 줄 번호입니다.
 
 ![014 변경점](docs/images/014-diff.png)
+
+## 15강: 글 작성 시 `apiKey`로 인증
+
+### 커밋 015: 글 작성 시 username/password 대신 `apiKey`로 인증 (15강)
+
+**변경 파일**
+
+| 파일 | 무엇이 바뀌었나 |
+|---|---|
+| `src/main/java/com/back/domain/member/member/repository/MemberRepository.java` | `findByApiKey` 추가 |
+| `src/main/java/com/back/domain/member/member/service/MemberService.java` | `findByApiKey` 추가 (리포지토리에 위임) |
+| `src/main/java/com/back/domain/post/post/controller/ApiV1PostController.java` | `username`, `password` 대신 `apiKey` 하나를 받아 회원을 찾음 |
+| `src/test/java/com/back/domain/post/post/controller/ApiV1PostControllerTest.java` | 글 작성 테스트가 user1의 `apiKey`를 꺼내서 보냄 |
+
+14강에서 발급한 `apiKey`를 이제 **신분증**으로 씁니다. 요청할 때 비밀번호가 오가지 않고, 클라이언트도 비밀번호 대신 키만 저장하면 됩니다.
+
+#### 코드 상세 설명
+
+> 줄 번호는 015 커밋 시점의 각 파일 기준입니다.
+
+**① `MemberRepository.java`, `MemberService.java`**
+
+```java
+// MemberRepository.java
+11      Optional<Member> findByApiKey(String apiKey);
+
+// MemberService.java
+29      public Optional<Member> findByApiKey(String apiKey) {
+30          return memberRepository.findByApiKey(apiKey);
+31      }
+```
+
+- **[Repository 11]** 5강의 `findByUsername`과 같은 방식입니다. 메서드 이름에서 `where api_key = ?` 쿼리가 만들어집니다. 14강에서 `apiKey`를 유니크로 했으므로 결과는 많아야 한 명입니다.
+
+**② `ApiV1PostController.java`**
+
+```java
+82      public RsData<PostDto> write(
+83              @RequestBody @Valid PostWriteReqBody reqBody,
+84              @NotBlank @Size(min = 30, max = 50) String apiKey
+85      ) {
+86          Member actor = memberService.findByApiKey(apiKey).orElseThrow(() -> new ServiceException("401-1", "존재하지 않는 apiKey 입니다."));
+```
+
+- **[84]** `username`, `password` 두 파라미터가 `apiKey` 하나로 바뀌었습니다. UUID는 36자라서 길이 검사를 30~50으로 바꿨습니다. 너무 짧은 값은 DB를 조회하기 전에 400으로 거릅니다(009의 처리기).
+- **[86]** 키로 회원을 찾습니다. 없으면 11강에서 만든 `ServiceException`으로 **401** 응답이 나갑니다.
+  - 010의 비밀번호 비교 줄이 사라졌습니다. 키 자체가 추측할 수 없는 값이라 **키를 가지고 있다는 것**이 곧 본인 확인입니다.
+
+**③ 테스트**
+
+```java
+41          Member actor = memberService.findByUsername("user1").get();
+42          String actorApiKey = actor.getApiKey();
+...
+46                          post("/api/v1/posts?apiKey=" + actorApiKey)
+```
+
+- **[41~42]** `apiKey`는 실행할 때마다 무작위로 만들어집니다. 그래서 테스트에 키를 직접 적을 수 없고, DB에서 user1을 찾아 **그때의 키를 꺼내서** 씁니다.
+
+**결과 화면**: Swagger UI에서 `POST /api/v1/posts` 실행
+
+user1의 키는 앱이 시작될 때 회원을 저장하는 SQL 로그(바인딩 값)에서 확인했습니다. 아직 키를 알려 주는 API는 없습니다(17강의 문제, 이후 로그인 기능으로 해결).
+
+| 요청 | 전 (013) | 후 (015) |
+|---|---|---|
+| `username=user1&password=1234` | 201, user1로 작성 (010의 캡처) | **400**, `apiKey-NotBlank-공백일 수 없습니다` (직접 요청해서 확인) |
+| `apiKey=` user1의 키 | | **201**, `authorName: "유저1"` |
+| `apiKey=00000000-0000-0000-0000-000000000000` | | **401**, `401-1 존재하지 않는 apiKey 입니다.` |
+
+후 (user1의 apiKey, 201):
+
+![015 후](docs/images/015.png)
+
+후 (없는 apiKey, 401):
+
+![015 없는 키](docs/images/015-wrong-key.png)
+
+## 16강: apiKey라고 탈취가 어려워지지는 않는다 (커밋 없음)
+
+코드 변경이 없는 강의라서 커밋하지 않았습니다.
+
+- 해커 입장에서 apiKey를 훔치는 것이 username/password를 훔치는 것보다 **더 어렵지는 않습니다**. 둘 다 요청에 실려 다니고 클라이언트에 저장됩니다.
+- 다만 **피해 규모가 작습니다.** 비밀번호는 다른 사이트에서도 같이 쓰는 경우가 많지만, apiKey는 이 서비스에서만 쓰입니다.
+
+## 17강: apiKey는 외워서 쓰기 어렵다 (커밋 없음)
+
+코드 변경이 없는 강의라서 커밋하지 않았습니다.
+
+- 사람은 `username`/`password`는 외울 수 있지만 `99e1edc6-a276-…` 같은 apiKey는 외울 수 없습니다. 위 결과 화면을 찍을 때도 SQL 로그에서 키를 찾아야 했습니다.
+- 해결 방향(18강 이후, 이 저장소 범위 밖): username/password로 **로그인**하면 서버가 apiKey를 돌려주게 합니다. 사람은 비밀번호만 외우고, 앱은 받은 키를 저장해서 요청마다 보냅니다.
+
+## 1~17강 정리: 남은 문제와 해결 과정
+
+| 문제 | 해결한 커밋 |
+|---|---|
+| 작성자를 알 수 없다 (모두 user1) | 008 (`username`을 받음) |
+| 사칭이 가능하다 | 010 (`password` 확인) |
+| 오류 응답 형식이 다르다 | 011~013 (`ServiceException`, 처리기, 상태 코드) |
+| 요청마다 username/password가 오간다, 클라이언트가 비밀번호를 저장한다 | 014~015 (`apiKey`) |
+| apiKey를 외울 수 없다 | 18강 이후 (로그인) |
