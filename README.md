@@ -698,3 +698,76 @@ POST /api/v1/posts?username=a
 후:
 
 ![009 후](docs/images/009.png)
+
+## 10강: 비밀번호까지 받아서 사칭 막기
+
+### 커밋 010: 글 작성 시 `password`도 받아서 회원 비밀번호와 비교 (10강)
+
+**변경 파일**
+
+| 파일 | 무엇이 바뀌었나 |
+|---|---|
+| `src/main/java/com/back/domain/post/post/controller/ApiV1PostController.java` | `write`가 `password`도 받고, 회원의 비밀번호와 다르면 예외 |
+| `src/test/java/com/back/domain/post/post/controller/ApiV1PostControllerTest.java` | 글 작성 테스트 주소에 `&password=1234` 추가 |
+
+008에서는 `username`만 대면 그 회원으로 글을 쓸 수 있었습니다(사칭). 이제 **그 회원의 비밀번호까지** 알아야 합니다. 이름만 적힌 신분증에서, 본인만 아는 비밀번호로 확인하는 신분증이 된 셈입니다.
+
+#### 코드 상세 설명
+
+> 줄 번호는 010 커밋 시점의 각 파일 기준입니다.
+
+```java
+81      public RsData<PostDto> write(
+82              @RequestBody @Valid PostWriteReqBody reqBody,
+83              @NotBlank @Size(min = 2, max = 30) String username,
+84              @NotBlank @Size(min = 2, max = 30) String password
+85      ) {
+86          Member actor = memberService.findByUsername(username).get();
+87          if (!actor.getPassword().equals(password)) throw new IllegalArgumentException("비밀번호가 일치하지 않습니다.");
+88
+89          Post post = postService.write(actor, reqBody.title, reqBody.content);
+```
+
+- **[84]** `password`도 `username`과 같은 방식으로 요청 파라미터(`?password=…`)에서 받습니다. 검사(`@NotBlank`, `@Size`)도 같고, 실패하면 009의 처리기가 400으로 응답합니다.
+- **[86]** username으로 회원을 찾습니다. 없으면 `.get()`에서 `NoSuchElementException` → 기존 처리기가 **404**로 응답합니다.
+- **[87]** DB에 저장된 비밀번호(`actor.getPassword()`)와 요청의 `password`가 다르면 예외를 던져 **글 작성 전에 멈춥니다**. 순서가 중요합니다: 확인(87) → 작성(89).
+  - `"1234".equals(password)`처럼 문자열은 `==`가 아니라 `equals`로 비교합니다. `==`는 같은 객체인지를 비교하기 때문입니다.
+  - 비밀번호는 아직 **평문**으로 저장하고 평문으로 비교합니다. 이 저장소가 다루는 1~17강 범위에서는 계속 평문입니다.
+
+**테스트**
+
+```java
+39                          post("/api/v1/posts?username=user1&password=1234")
+```
+
+- **[39]** 글 작성 테스트가 user1의 비밀번호(`1234`, 003의 `BaseInitData`)를 함께 보냅니다.
+
+**결과 화면**: Swagger UI에서 `POST /api/v1/posts` 실행
+
+| 요청 | 전 (009) | 후 (010) |
+|---|---|---|
+| `username=user1` (비밀번호 없음) | **201, user1로 작성됨 (사칭 성공)** | **400**, `password-NotBlank-공백일 수 없습니다` |
+| `username=user1&password=9999` | (password 파라미터 없음) | **500**, `IllegalArgumentException: 비밀번호가 일치하지 않습니다.` + 스택 트레이스 |
+| `username=user1&password=1234` | | **201**, user1로 작성됨 |
+| `username=nobody&password=1234` | | **404**, `RsData` 형식 `해당 데이터가 존재하지 않습니다.` |
+
+전 (비밀번호 없이 user1로 작성 성공):
+
+![010 전](docs/images/010-before.png)
+
+후 (맞는 비밀번호, 201):
+
+![010 후](docs/images/010.png)
+
+후 (틀린 비밀번호, 500):
+
+![010 틀린 비밀번호](docs/images/010-wrong-password.png)
+
+후 (없는 username, 404):
+
+![010 없는 회원](docs/images/010-no-user.png)
+
+**남은 문제** (11강에서 해결)
+
+- **오류 응답 형식이 통일되지 않습니다.** 없는 username은 `RsData` 형식의 404인데, 틀린 비밀번호는 처리기가 없는 `IllegalArgumentException`이라 **500 + 스택 트레이스**가 나갑니다. 둘 다 "인증 실패"인데 응답 모양이 다릅니다.
+- 요청할 때마다 username/password를 보내야 하고, 클라이언트가 이 둘을 어딘가에 저장해 둬야 합니다(이후 apiKey로 개선).
