@@ -106,3 +106,98 @@ create table member (
 **결과 화면**: API와 동작은 그대로이고 빈 `member` 테이블만 생기므로, **커밋 변경점**을 캡처했습니다. 초록 줄은 추가한 줄입니다.
 
 ![002 변경점](docs/images/002-diff.png)
+
+### 커밋 003: `MemberService` 추가, 샘플 회원 5명 생성 (4강)
+
+**변경 파일**
+
+| 파일 | 무엇이 바뀌었나 |
+|---|---|
+| `src/main/java/com/back/domain/member/member/service/MemberService.java` | **새 파일**. 회원 수 세기(`count`), 회원 가입(`join`) |
+| `src/main/java/com/back/global/initData/BaseInitData.java` | 앱이 뜰 때 샘플 회원 5명을 넣는 `work1` 추가. 기존 글 생성은 `work2`로 밀림 |
+
+**샘플 회원**
+
+| username | password | nickname |
+|---|---|---|
+| `system` | `1234` | 시스템 (용도는 이후 강의에서 설명) |
+| `admin` | `1234` | 관리자 |
+| `user1` | `1234` | 유저1 |
+| `user2` | `1234` | 유저2 |
+| `user3` | `1234` | 유저3 |
+
+#### 코드 상세 설명
+
+> 줄 번호는 003 커밋 시점의 각 파일 기준입니다.
+
+**① `MemberService.java`**
+
+```java
+ 8  @Service
+ 9  @RequiredArgsConstructor
+10  public class MemberService {
+11      private final MemberRepository memberRepository;
+12
+13      public long count() {
+14          return memberRepository.count();
+15      }
+16
+17      public Member join(String username, String password, String nickname) {
+18          Member member = new Member(username, password, nickname);
+19
+20          return memberRepository.save(member);
+21      }
+22  }
+```
+
+- **[8]** `@Service`: 스프링 빈으로 등록됩니다. 다른 클래스가 생성자로 주입받아 쓸 수 있습니다.
+- **[9, 11]** `@RequiredArgsConstructor`: Lombok이 `final` 필드를 받는 생성자를 만들어 주고, 스프링이 그 생성자로 `MemberRepository`(002에서 만든 것)를 넣어 줍니다.
+- **[13~15]** `count()`: 회원이 몇 명인지. `JpaRepository`가 공짜로 준 `count()`를 그대로 넘깁니다(`select count(*) from member`).
+- **[17~21]** `join()`: 002의 `Member` 생성자로 객체를 만들고 **[20]** `save`로 `insert` 합니다. `save`가 돌려준 `Member`에는 DB가 정한 `id`가 채워져 있습니다.
+  - 컨트롤러·초기 데이터가 리포지토리를 직접 쓰지 않고 서비스를 거치게 하는 것은 `PostService`와 같은 구조입니다.
+
+**② `BaseInitData.java`**
+
+```java
+21      private final MemberService memberService;
+...
+25          return args -> {
+26              self.work1();
+27              self.work2();
+28              self.work3();
+29          };
+...
+32      @Transactional
+33      public void work1() {
+34          if (memberService.count() > 0) return;
+35
+36          memberService.join("system", "1234", "시스템"); // 이것의 용도는 추후에 설명
+37          memberService.join("admin", "1234", "관리자");
+38          memberService.join("user1", "1234", "유저1");
+39          memberService.join("user2", "1234", "유저2");
+40          memberService.join("user3", "1234", "유저3");
+41      }
+...
+43      @Transactional
+44      public void work2() {
+45          if (postService.count() > 0) return;
+...
+58      @Transactional
+59      public void work3() {
+60      }
+```
+
+- **[21]** `MemberService`를 주입받습니다. 클래스에 이미 `@RequiredArgsConstructor`가 있어서 필드 한 줄만 추가하면 됩니다.
+- **[25~28]** 앱이 다 뜬 뒤 `ApplicationRunner`가 실행되며 `work1 → work2 → work3` 순서로 호출합니다.
+  - **회원(`work1`)을 글(`work2`)보다 먼저** 만듭니다. 다음 강의(5강)에서 글과 댓글에 작성자(회원)를 붙이므로 회원이 먼저 있어야 합니다.
+  - `this.work1()`이 아니라 `self.work1()`인 이유: `@Transactional`은 스프링이 만든 **프록시**를 거쳐 호출될 때만 동작합니다. `self`(18~19번 줄, `@Lazy`로 주입된 자기 자신의 프록시)를 거쳐야 메서드마다 트랜잭션이 걸립니다.
+- **[34]** 회원이 이미 있으면 아무것도 하지 않습니다. dev 환경은 DB 파일(`db_dev.mv.db`)이 남아 있어서, 이 줄이 없으면 재시작할 때마다 같은 회원이 5명씩 또 들어갑니다.
+- **[36~40]** 샘플 회원 5명. 비밀번호는 아직 평문이고, 같은 `username`을 또 넣어도 막지 않습니다(14강에서 유니크 설정).
+- **[44~45]** 기존 글·댓글 생성 코드는 이름만 `work1` → `work2`로 바뀌었고 내용은 그대로입니다.
+- **[58~60]** `work3`는 강사 코드와 맞추려고 둔 **빈 메서드**입니다. 18강까지도 비어 있습니다.
+
+**확인한 결과**: 테스트 로그에 `insert into member`가 5번, `username` 바인딩 값이 `system, admin, user1, user2, user3` 순서로 찍힙니다.
+
+**결과 화면**: API 응답은 그대로이므로 **커밋 변경점**을 캡처했습니다. 왼쪽 숫자는 002 줄 번호, 오른쪽 숫자는 003 줄 번호입니다. 초록 줄은 추가한 줄입니다.
+
+![003 변경점](docs/images/003-diff.png)
