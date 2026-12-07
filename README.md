@@ -350,3 +350,78 @@ alter table if exists post
 **결과 화면**: 응답 DTO(`PostDto`, `PostCommentDto`)는 아직 그대로라서 API 응답에 작성자가 보이지 않습니다(6강에서 추가). 그래서 **커밋 변경점**을 캡처했습니다. 왼쪽 숫자는 003 줄 번호, 오른쪽 숫자는 004 줄 번호입니다.
 
 ![004 변경점](docs/images/004-diff.png)
+
+## 6강: DTO에 작성자 정보 추가
+
+### 커밋 005: 글 DTO(`PostDto`)에 `authorId`, `authorName` 추가 (6강)
+
+**변경 파일**
+
+| 파일 | 무엇이 바뀌었나 |
+|---|---|
+| `src/main/java/com/back/domain/member/member/entity/Member.java` | `getName()` 추가 (`nickname`을 돌려줌) |
+| `src/main/java/com/back/domain/post/post/dto/PostDto.java` | `authorId`, `authorName` 필드 추가 |
+
+004에서 글에 작성자를 저장했지만, API 응답은 DTO로 나가기 때문에 작성자가 보이지 않았습니다. 이 커밋은 **응답 DTO에 작성자 정보를 넣어서** 클라이언트가 누가 쓴 글인지 알 수 있게 합니다.
+
+#### 코드 상세 설명
+
+> 줄 번호는 005 커밋 시점의 각 파일 기준입니다.
+
+**① `Member.java`**
+
+```java
+22      public String getName() {
+23          return nickname;
+24      }
+```
+
+- **[22~24]** `nickname`을 돌려주는 `getName()`. Lombok `@Getter`가 이미 `getNickname()`을 만들어 주지만, 화면에 보일 "이름"이라는 뜻으로 쓰는 메서드를 따로 둡니다. 나중에 이름을 만드는 방식이 바뀌어도(예: 닉네임이 없으면 username) 이 메서드만 고치면 됩니다.
+
+**② `PostDto.java`**
+
+```java
+ 7  public record PostDto(
+ 8          int id,
+ 9          LocalDateTime createDate,
+10          LocalDateTime modifyDate,
+11          int authorId,
+12          String authorName,
+13          String title,
+14          String content
+15  ) {
+16      public PostDto(Post post) {
+17          this(
+18                  post.getId(),
+19                  post.getCreateDate(),
+20                  post.getModifyDate(),
+21                  post.getAuthor().getId(),
+22                  post.getAuthor().getName(),
+23                  post.getTitle(),
+24                  post.getContent()
+25          );
+26      }
+27  }
+```
+
+- **[7]** `record`: 필드를 괄호 안에 적으면 생성자, getter(`authorId()`), `equals`가 자동으로 생기는 불변 데이터 클래스입니다. JSON 응답의 키 순서도 이 순서를 따릅니다.
+- **[11~12]** 새 필드 두 개. `Member` 객체 전체가 아니라 **필요한 값 두 개만** 넣습니다. `Member`를 통째로 넣으면 `password`까지 응답에 나갑니다.
+- **[16~25]** 엔티티 `Post`를 받아서 DTO로 바꾸는 생성자. `this(...)`로 7~15번 줄의 기본 생성자를 순서대로 호출합니다.
+- **[21~22]** `post.getAuthor()`는 004에서 `LAZY`로 선언했습니다. 여기서 작성자의 `getName()`을 처음 호출할 때 **그제야 `member`를 조회하는 SQL이 나갑니다**. 컨트롤러의 `@Transactional(readOnly = true)` 안에서 DTO를 만들기 때문에 이 지연 조회가 가능합니다.
+  - `getId()`만 쓰는 [21]은 조회 없이도 됩니다. 지연 로딩용 가짜 객체(프록시)도 id는 이미 알고 있기 때문입니다.
+
+**결과 화면**: Swagger UI에서 `GET /api/v1/posts/1` 실행
+
+| 전 (004) | 후 (005) |
+|---|---|
+| `id`, `createDate`, `modifyDate`, `title`, `content` | `authorId: 3`, `authorName: "유저1"`이 추가됨 |
+
+- `authorId`가 3인 이유: 회원이 system(1), admin(2), user1(3) 순서로 만들어졌고, 글 1의 작성자는 user1입니다(004의 `BaseInitData`).
+
+전:
+
+![005 전](docs/images/005-before.png)
+
+후:
+
+![005 후](docs/images/005.png)
