@@ -888,3 +888,73 @@ POST /api/v1/posts?username=a
 후 (없는 회원):
 
 ![012 없는 회원](docs/images/012-no-user.png)
+
+### 커밋 013: HTTP 상태 코드를 `resultCode`에 맞추기 (11강)
+
+**변경 파일**: `src/main/java/com/back/global/globalExceptionHandler/GlobalExceptionHandler.java`
+
+012에서는 본문의 `resultCode`가 `401-2`인데 HTTP 상태는 400이었습니다. 이제 **`resultCode` 앞 숫자를 HTTP 상태 코드로** 씁니다.
+
+#### 코드 상세 설명
+
+> 줄 번호는 013 커밋 시점의 파일 기준입니다.
+
+```java
+22  @RestControllerAdvice
+...
+92      @ExceptionHandler(ServiceException.class)
+93      public RsData<Void> handle(ServiceException ex, HttpServletResponse response) {
+94          RsData<Void> rsData = ex.getRsData();
+95
+96          response.setStatus(rsData.statusCode());
+97
+98          return rsData;
+99      }
+```
+
+- **[22]** `@ControllerAdvice` → `@RestControllerAdvice`: `@ControllerAdvice` + `@ResponseBody`입니다. 처리기가 돌려준 객체(`RsData`)를 **그대로 JSON 본문**으로 씁니다. 그래서 [93]처럼 `ResponseEntity`로 감싸지 않고 `RsData`를 바로 돌려줄 수 있습니다.
+  - `ResponseEntity`를 돌려주는 다른 처리기(404, 400)는 그대로 동작합니다. `ResponseEntity`는 원래 본문과 상태를 함께 담는 객체라서 `@ResponseBody`와 상관없이 쓰입니다.
+- **[93]** 매개변수에 `HttpServletResponse`를 적으면 스프링이 **지금 보내는 응답 객체**를 넣어 줍니다.
+- **[94]** 011의 `getRsData()`로 응답 본문을 만듭니다. `RsData`는 만들 때 `resultCode`의 `-` 앞 숫자를 `statusCode`로 계산해 둡니다(`"401-2"` → `401`, `RsData.java` 16번 줄).
+- **[96]** 그 숫자를 응답의 HTTP 상태로 설정합니다. `401-1`, `401-2`는 401, 나중에 `403-1`을 던지면 403이 됩니다. 처리기는 숫자를 정하지 않고 **예외에 적힌 `resultCode`를 따릅니다**.
+- `statusCode`는 `RsData`에서 `@JsonIgnore`라서 응답 JSON에는 나오지 않습니다. 같은 값이 HTTP 상태로 나갑니다.
+
+**`ResponseAspect`가 있는데 왜 여기서 직접 넣나요?**
+
+`ResponseAspect`도 `response.setStatus(rsData.statusCode())`를 합니다(37번 줄). 하지만 적용 대상이 **`@Controller`/`@RestController` 클래스에서 `@GetMapping`, `@PostMapping` 등이 붙은 메서드**뿐입니다(19~32번 줄). 예외 처리기는 `@RestControllerAdvice` 클래스의 `@ExceptionHandler` 메서드라서 해당하지 않습니다. 그래서 처리기에서 직접 상태를 설정합니다.
+
+**결과 화면**: Swagger UI에서 실행. 변경 전은 012의 캡처입니다.
+
+| 요청 | 전 (012) | 후 (013) |
+|---|---|---|
+| `POST /api/v1/posts?username=user1&password=9999` | HTTP **400**, `resultCode` `401-2` | HTTP **401**, `resultCode` `401-2` |
+| `POST /api/v1/posts?username=nobody&password=1234` | HTTP **400**, `resultCode` `401-1` | HTTP **401**, `resultCode` `401-1` |
+| `GET /api/v1/posts/999` (없는 글) | 404, `404-1` | 404, `404-1` (그대로) |
+
+마지막 줄은 `@RestControllerAdvice`로 바꾼 뒤에도 `ResponseEntity`를 쓰는 기존 처리기가 그대로 동작하는지 확인한 것입니다.
+
+후 (틀린 비밀번호, 401):
+
+![013 틀린 비밀번호](docs/images/013-wrong-password.png)
+
+후 (없는 회원, 401):
+
+![013 없는 회원](docs/images/013-no-user.png)
+
+후 (없는 글, 404 그대로):
+
+![013 없는 글](docs/images/013-not-found.png)
+
+**11강 정리**: 인증 실패 두 가지가 같은 모양(`RsData`)과 맞는 HTTP 상태(401)로 응답합니다.
+
+| | 010 | 013 |
+|---|---|---|
+| 없는 회원 | 404, `404-1 해당 데이터가 존재하지 않습니다.` | 401, `401-1 존재하지 않는 회원입니다.` |
+| 틀린 비밀번호 | 500, 스택 트레이스 | 401, `401-2 비밀번호가 일치하지 않습니다.` |
+
+## 12강: `ServiceException`을 만든 이유 (커밋 없음)
+
+코드 변경이 없는 강의라서 커밋하지 않았습니다. 11강에서 만든 `ServiceException`이 왜 필요한지 정리하는 강의입니다.
+
+- 자바 기본 예외(`IllegalArgumentException` 등)는 **메시지 하나**만 담습니다.
+- `ServiceException`은 **`resultCode`까지** 담습니다. 예외를 던지는 쪽이 `401-2`처럼 결과 코드를 정하면, 처리기는 그 값으로 응답 본문(012)과 HTTP 상태(013)를 만듭니다.
