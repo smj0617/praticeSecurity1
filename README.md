@@ -628,3 +628,73 @@ POST /api/v1/posts?username=a
 ```
 
   클라이언트 잘못(입력 오류)인데 서버 오류(500)로 응답하고, 서버 내부의 스택 트레이스까지 나갑니다. 다음 커밋(009)에서 400으로 바꿉니다.
+
+### 커밋 009: `ConstraintViolationException`을 400 응답으로 처리 (9강)
+
+**변경 파일**: `src/main/java/com/back/global/globalExceptionHandler/GlobalExceptionHandler.java`
+
+008에서 `username` 검사를 켰지만, 검사에 실패하면 **500 + 스택 트레이스**가 응답으로 나갔습니다. 입력 오류는 클라이언트 잘못이므로 **400**으로, 본문 검사 실패(`MethodArgumentNotValidException`)와 **같은 형식**으로 응답하게 합니다.
+
+**검사 종류에 따라 다른 예외**
+
+| 어디에 붙인 검사 | 실패하면 나는 예외 | 처리 |
+|---|---|---|
+| 요청 본문 `@RequestBody @Valid PostWriteReqBody` | `MethodArgumentNotValidException` | 원래 있던 처리기 (59번 줄) |
+| 매개변수 `@NotBlank @Size String username` + 클래스 `@Validated` | `ConstraintViolationException` | **이 커밋에서 추가** (34번 줄) |
+
+#### 코드 상세 설명
+
+> 줄 번호는 009 커밋 시점의 파일 기준입니다.
+
+```java
+34      @ExceptionHandler(ConstraintViolationException.class)
+35      public ResponseEntity<RsData<Void>> handle(ConstraintViolationException ex) {
+36          String message = ex.getConstraintViolations()
+37                  .stream()
+38                  .map(violation -> {
+39                      String field = violation.getPropertyPath().toString().split("\.", 2)[1];
+40                      String[] messageTemplateBits = violation.getMessageTemplate()
+41                              .split("\.");
+42                      String code = messageTemplateBits[messageTemplateBits.length - 2];
+43                      String _message = violation.getMessage();
+44
+45                      return "%s-%s-%s".formatted(field, code, _message);
+46                  })
+47                  .sorted(Comparator.comparing(String::toString))
+48                  .collect(Collectors.joining("\n"));
+49
+50          return new ResponseEntity<>(
+51                  new RsData<>(
+52                          "400-1",
+53                          message
+54                  ),
+55                  BAD_REQUEST
+56          );
+57      }
+```
+
+- **[34]** `@ExceptionHandler`: 컨트롤러 어디서든 `ConstraintViolationException`이 던져지면 이 메서드가 대신 응답을 만듭니다. 클래스에 붙은 `@ControllerAdvice`(20번 줄) 덕분에 모든 컨트롤러에 적용됩니다.
+- **[36]** `getConstraintViolations()`: 실패한 검사 목록입니다. 한 번에 여러 개가 실패할 수 있어서 집합으로 들어옵니다.
+- **[39]** 실패 위치(`propertyPath`)는 `"write.username"`처럼 **메서드 이름.매개변수 이름** 형태입니다. 첫 번째 점에서 둘로 나눠(`split("\.", 2)`) 뒤쪽 `username`만 가져옵니다.
+- **[40~42]** 메시지 템플릿은 `{jakarta.validation.constraints.NotBlank.message}` 형태입니다. 점으로 나누면 끝에서 두 번째가 `NotBlank`(검사 이름)입니다.
+- **[43]** `getMessage()`: 사람이 읽는 메시지(`공백일 수 없습니다`). 요청의 `Accept-Language`에 따라 언어가 바뀝니다.
+- **[45]** `필드-검사이름-메시지` 형식. 기존 본문 검사 처리기(66번 줄)와 **같은 형식**이라 클라이언트가 두 경우를 똑같이 다룰 수 있습니다.
+- **[47~48]** 여러 개면 정렬해서 줄바꿈으로 잇습니다. 순서가 매번 같아서 테스트하기 쉽습니다.
+- **[50~56]** `RsData`(`resultCode` `400-1`)에 담아 HTTP 상태 400으로 응답합니다.
+
+**결과 화면**: Swagger UI는 잘못된 `username`을 미리 막아서 요청을 보내지 않습니다. 그래서 `POST /api/v1/posts`를 **직접 요청한 응답**을 이미지로 만들었습니다(`Accept-Language: ko-KR`).
+
+| 요청 | 전 (008) | 후 (009) |
+|---|---|---|
+| `username` 없음 | 500, 스택 트레이스 약 6,500자 | 400, `username-NotBlank-공백일 수 없습니다` |
+| `username=a` | 500, 스택 트레이스 약 6,500자 | 400, `username-Size-크기가 2에서 30 사이여야 합니다` |
+
+`username=user2`처럼 올바른 요청은 전과 같이 201로 글이 작성됩니다.
+
+전:
+
+![009 전](docs/images/009-before.png)
+
+후:
+
+![009 후](docs/images/009.png)
