@@ -479,3 +479,70 @@ alter table if exists post
 후:
 
 ![006 후](docs/images/006.png)
+
+## 7강: DTO 스펙이 바뀌면 테스트에도 반영
+
+### 커밋 007: 테스트에 `authorId`, `authorName`, `postId` 검사 추가 (7강)
+
+**변경 파일**
+
+| 파일 | 검사를 추가한 테스트 |
+|---|---|
+| `src/test/java/com/back/domain/post/post/controller/ApiV1PostControllerTest.java` | `t1` 글 작성, `t4` 글 단건조회, `t5` 글 다건조회 |
+| `src/test/java/com/back/domain/post/postComment/controller/ApiV1PostCommentControllerTest.java` | `t1` 댓글 단건조회, `t2` 댓글 다건조회, `t5` 댓글 작성 |
+
+005, 006에서 DTO에 필드를 추가했지만 테스트는 그대로 통과했습니다. 기존 테스트는 **원래 있던 필드만** 검사하기 때문입니다. 응답에 새 필드가 틀린 값으로 나가도 테스트가 모르는 상태였으므로, 응답에 DTO 필드가 나오는 테스트마다 새 필드 검사를 추가합니다. 수정·삭제 테스트(글 `t2`·`t3`, 댓글 `t3`·`t4`)는 응답이 `RsData<Void>`라서 DTO가 없으므로 바꾸지 않았습니다.
+
+#### 코드 상세 설명
+
+> 줄 번호는 007 커밋 시점의 각 파일 기준입니다.
+
+**① 글 테스트 (`ApiV1PostControllerTest.java`)**
+
+```java
+// t1 글 작성: 응답이 RsData라서 DTO가 $.data 아래에 있다
+61                  .andExpect(jsonPath("$.data.authorId").value(post.getAuthor().getId()))
+62                  .andExpect(jsonPath("$.data.authorName").value(post.getAuthor().getName()))
+
+// t4 글 단건조회: 응답 자체가 DTO
+214                 .andExpect(jsonPath("$.authorId").value(post.getAuthor().getId()))
+215                 .andExpect(jsonPath("$.authorName").value(post.getAuthor().getName()))
+
+// t5 글 다건조회: 응답이 배열이라서 i번째 원소를 검사
+263                     .andExpect(jsonPath("$[%d].authorId".formatted(i)).value(post.getAuthor().getId()))
+264                     .andExpect(jsonPath("$[%d].authorName".formatted(i)).value(post.getAuthor().getName()))
+```
+
+- **[61~62 등]** `jsonPath("$.data.authorId")`: 응답 JSON에서 꺼낼 위치입니다. `$`는 JSON 전체, `.data.authorId`는 그 안의 `data` 객체의 `authorId`입니다.
+- **[61~62 등]** `.value(...)`: 꺼낸 값이 기대값과 같은지 검사합니다. 기대값은 **DB에서 직접 꺼낸 엔티티**(`post.getAuthor()`)로 만듭니다. 응답과 DB가 같은 값을 말하는지 비교하는 것입니다.
+- **경로가 세 종류인 이유**
+  - **[61~62]** 작성(`t1`)은 `RsData`로 감싸 응답해서 `$.data.…`입니다.
+  - **[214~215]** 단건조회(`t4`)는 DTO를 그대로 응답해서 `$.…`입니다.
+  - **[263~264]** 다건조회(`t5`)는 배열이라 `$[0].…`, `$[1].…`입니다. `"$[%d]".formatted(i)`가 반복문의 `i`를 넣어 줍니다.
+- 테스트 클래스에 `@Transactional`이 붙어 있어서, 테스트 안에서 `LAZY`인 `post.getAuthor().getName()`을 불러도 지연 조회가 됩니다.
+
+**② 댓글 테스트 (`ApiV1PostCommentControllerTest.java`)**
+
+```java
+// t1 댓글 단건조회
+56                  .andExpect(jsonPath("$.authorId").value(postComment.getAuthor().getId()))
+57                  .andExpect(jsonPath("$.authorName").value(postComment.getAuthor().getName()))
+58                  .andExpect(jsonPath("$.postId").value(postComment.getPost().getId()))
+```
+
+- **[56~58]** 글 테스트와 같은 방식이고, 댓글은 `postId`까지 세 줄입니다. `t2`(다건, 89~91번 줄)와 `t5`(작성, 171~173번 줄)도 같습니다.
+
+**이 테스트가 실제로 잡아내는지 확인**
+
+`PostDto`의 `post.getAuthor().getName()`을 일부러 `getUsername()`으로 바꾸고 테스트를 돌려 봤습니다(확인 후 원래대로 되돌림).
+
+| 코드 | 결과 |
+|---|---|
+| 정상 | 14개 모두 통과 |
+| `authorName`에 `username`을 넣도록 망침 | `글 작성`, `글 단건조회`, `글 다건조회` **실패**: `expected:<유저1> but was:<user1>` |
+
+006까지의 테스트였다면 이 실수도 통과했을 것입니다.
+
+**결과 화면**: API는 그대로이고 테스트만 바뀌었으므로 **커밋 변경점**을 캡처했습니다. 왼쪽 숫자는 006 줄 번호, 오른쪽 숫자는 007 줄 번호입니다.
+
+![007 변경점](docs/images/007-diff.png)
