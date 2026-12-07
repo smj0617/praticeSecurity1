@@ -201,3 +201,152 @@ create table member (
 **결과 화면**: API 응답은 그대로이므로 **커밋 변경점**을 캡처했습니다. 왼쪽 숫자는 002 줄 번호, 오른쪽 숫자는 003 줄 번호입니다. 초록 줄은 추가한 줄입니다.
 
 ![003 변경점](docs/images/003-diff.png)
+
+## 5강: 글과 댓글에 작성자 추가
+
+### 커밋 004: 글·댓글에 작성자(`Member`) 연관관계 추가, 임시 작성자 user1 (5강)
+
+**변경 파일**
+
+| 파일 | 무엇이 바뀌었나 |
+|---|---|
+| `MemberRepository.java` | `findByUsername` 추가 (username으로 회원 찾기) |
+| `MemberService.java` | `findByUsername` 추가 (리포지토리에 그대로 위임) |
+| `Post.java` | `author` 필드(`@ManyToOne(fetch = LAZY)`), 생성자·`addComment`에 작성자 인자 추가 |
+| `PostComment.java` | `author` 필드(`@ManyToOne(fetch = LAZY)`), 생성자에 작성자 인자 추가 |
+| `PostService.java` | `write`, `writeComment`가 작성자를 받아서 넘김 |
+| `ApiV1PostController.java` | 글 작성 시 작성자를 **일단 user1로 고정** |
+| `ApiV1PostCommentController.java` | 댓글 작성 시 작성자를 **일단 user1로 고정** |
+| `BaseInitData.java` | 샘플 글·댓글에 작성자(user1~3)를 지정 |
+
+**핵심 흐름**: 작성자는 `컨트롤러 → PostService → Post(PostComment) 생성자` 순서로 한 칸씩 전달됩니다. 그래서 한 줄을 고치려면 그 경로에 있는 메서드를 모두 고쳐야 합니다.
+
+#### 코드 상세 설명
+
+> 줄 번호는 004 커밋 시점의 각 파일 기준입니다.
+
+**① `MemberRepository.java`: 메서드 이름으로 만드는 쿼리**
+
+```java
+8  public interface MemberRepository extends JpaRepository<Member, Integer> {
+9      Optional<Member> findByUsername(String username);
+10 }
+```
+
+- **[9]** 구현 코드가 없습니다. Spring Data JPA가 메서드 **이름**을 읽고 쿼리를 만듭니다. `findBy` + `Username` → `select ... from member where username = ?`.
+- **[9]** 결과가 없을 수도 있으므로 `Optional`로 받습니다. 호출하는 쪽에서 `.get()`으로 꺼냅니다.
+- `MemberService`의 `findByUsername`(25~27번 줄)은 이 메서드를 그대로 부릅니다.
+
+**② `Post.java`, `PostComment.java`: 작성자 연관관계**
+
+```java
+// Post.java
+24      @ManyToOne(fetch = LAZY)
+25      private Member author;
+...
+32      public Post(Member author, String title, String content) {
+33          this.author = author;
+...
+43      public PostComment addComment(Member author, String content) {
+44          PostComment postComment = new PostComment(author, this, content);
+```
+
+```java
+// PostComment.java
+17      @ManyToOne(fetch = LAZY)
+18      private Member author;
+19      @ManyToOne(fetch = LAZY)
+20      private Post post;
+...
+23      public PostComment(Member author, Post post, String content) {
+24          this.author = author;
+```
+
+- **[Post 24 / PostComment 17]** `@ManyToOne`: 글 **여러 개(Many)** 가 회원 **한 명(One)** 에게 속합니다. DB에는 `Member` 객체 전체가 아니라 `author_id` 컬럼(회원의 `id`)만 저장되고, `member` 테이블을 가리키는 **외래키**가 걸립니다.
+- **[Post 24 / PostComment 17]** `fetch = LAZY`: 글을 조회할 때 작성자를 **바로 같이 읽지 않습니다**. `post.getAuthor().getNickname()`처럼 실제로 쓸 때 그때 `member`를 조회합니다. 강의는 연관관계를 처음 추가할 때부터 `LAZY`로 선언합니다. 기본값(`EAGER`)이면 글 목록만 보여 줘도 작성자를 매번 같이 조회합니다.
+- **[PostComment 19~20]** 기존 `post` 필드도 같은 방식(`@ManyToOne(fetch = LAZY)`)이었습니다. 이제 댓글은 "어느 글의 댓글인지"와 "누가 쓴 댓글인지"를 둘 다 가리킵니다.
+- **[Post 32~33, 43~44 / PostComment 23~24]** setter가 없으므로 작성자도 생성자로 받습니다. `addComment`도 작성자를 받아서 `PostComment` 생성자에 넘깁니다.
+
+**③ `PostService.java`: 작성자를 받아서 넘기기만**
+
+```java
+22      public Post write(Member author, String title, String content) {
+23          Post post = new Post(author, title, content);
+...
+40      public PostComment writeComment(Member author, Post post, String content) {
+41          return post.addComment(author, content);
+```
+
+- **[22, 40]** 첫 번째 인자로 작성자를 받습니다. 서비스는 작성자를 **어떻게 정하는지** 모릅니다. 정하는 것은 호출한 쪽(컨트롤러, `BaseInitData`)의 일입니다.
+
+**④ 컨트롤러: 작성자를 일단 user1로 고정**
+
+```java
+// ApiV1PostController.java
+26      private final MemberService memberService;
+...
+82          Member actor = memberService.findByUsername("user1").get(); // 임시로 작성자를 user1로 지정
+83          Post post = postService.write(actor, reqBody.title, reqBody.content);
+```
+
+```java
+// ApiV1PostCommentController.java
+116         Member actor = memberService.findByUsername("user1").get(); // 임시로 작성자를 user1로 지정
+...
+119         PostComment postComment = postService.writeComment(actor, post, reqBody.content);
+```
+
+- **[26 / 27]** 두 컨트롤러 모두 `MemberService`를 주입받습니다.
+- **[82 / 116]** `actor`: **지금 요청을 보낸 사람**. 아직 로그인이 없어서 누가 보냈는지 알 수 없으므로 무조건 `user1`로 정합니다. 누가 API를 호출하든 작성자는 `user1`이 됩니다. 9강부터 요청에서 사용자를 받아 이 줄을 바꿉니다.
+- **[82 / 116]** `.get()`: `user1`은 `BaseInitData`가 항상 만들어 두므로 비어 있지 않다고 가정하고 바로 꺼냅니다.
+
+**⑤ `BaseInitData.java`: 샘플 글·댓글의 작성자**
+
+```java
+47          Member memberUser1 = memberService.findByUsername("user1").get();
+48          Member memberUser2 = memberService.findByUsername("user2").get();
+49          Member memberUser3 = memberService.findByUsername("user3").get();
+50
+51          Post post1 = postService.write(memberUser1, "제목 1", "내용 1");
+52          Post post2 = postService.write(memberUser1, "제목 2", "내용 2");
+53          Post post3 = postService.write(memberUser2, "제목 3", "내용 3");
+54
+55          post1.addComment(memberUser1, "댓글 1-1");
+56          post1.addComment(memberUser1, "댓글 1-2");
+57          post1.addComment(memberUser2, "댓글 1-3");
+58          post2.addComment(memberUser3, "댓글 2-1");
+59          post2.addComment(memberUser3, "댓글 2-2");
+```
+
+- **[47~49]** 003의 `work1`이 먼저 실행되어 회원이 있으므로 username으로 찾아옵니다(회원을 글보다 먼저 만든 이유).
+- **[51~59]** 글과 댓글마다 작성자를 다르게 지정합니다. 다음 강의들에서 "본인 글만 수정·삭제" 같은 권한 체크를 시험할 때 쓰입니다.
+
+| 데이터 | 작성자 |
+|---|---|
+| 글 1, 글 2 | user1 |
+| 글 3 | user2 |
+| 댓글 1-1, 1-2 | user1 |
+| 댓글 1-3 | user2 |
+| 댓글 2-1, 2-2 | user3 |
+
+**앱이 뜰 때 바뀐 SQL**
+
+```sql
+create table post (
+    ...
+    author_id integer,          -- 새 컬럼
+    primary key (id)
+)
+alter table if exists post
+   add constraint FK...
+   foreign key (author_id)
+   references member            -- post.author_id → member.id
+```
+
+- `post_comment` 테이블에도 같은 `author_id` 컬럼과 외래키가 생깁니다.
+
+**확인한 결과**: 테스트 14개(글 9, 댓글 5)가 모두 통과합니다.
+
+**결과 화면**: 응답 DTO(`PostDto`, `PostCommentDto`)는 아직 그대로라서 API 응답에 작성자가 보이지 않습니다(6강에서 추가). 그래서 **커밋 변경점**을 캡처했습니다. 왼쪽 숫자는 003 줄 번호, 오른쪽 숫자는 004 줄 번호입니다.
+
+![004 변경점](docs/images/004-diff.png)
